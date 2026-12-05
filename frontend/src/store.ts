@@ -31,6 +31,13 @@ export interface FolderDetail {
 let toastSeq = 0
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 
+/** 右栏详情的全局竞态序号:文件(openDetail)与目录(openFolderDetail/
+ * openSearchFolderDetail)两侧共用——任何新点击作废**全部**在途详情响应。
+ * 只防各侧自己的序号防不住交叉连点:目录在途响应会覆盖后来点击的文件
+ * 详情,而 fd 在 DetailPanel 模板里优先渲染,面板被顶成过期目录。
+ * 清面板的路径(退出搜索/结果修剪/锁定)同样递增,迟到响应不得再挂上。 */
+let panelSeq = 0
+
 // ---- 自绘确认框(替代原生 confirm:样式割裂、标题写死、按钮文案不可控)----
 // App.vue 挂载一次 ConfirmDialog;askConfirm 返回 Promise,调用方 await 后
 // 按返回值分支,与原 confirm() 同形。
@@ -138,7 +145,16 @@ export const store = reactive({
   folderSelection: new Set<number>(), // 选中的目录 id
   detail: null as main.FileDetail | null,
   folderDetail: null as FolderDetail | null, // 右栏目录详情(单击目录行)
-  search: { active: false, query: '', folders: [] as index.FolderHit[], files: [] as index.FileHit[] },
+  search: {
+    active: false,
+    query: '',
+    folders: [] as index.FolderHit[],
+    files: [] as index.FileHit[],
+    /** 搜索态行内选中(点击命中行):只驱动高亮与右栏联动,不进
+     * selection/folderSelection——那两套选区驱动工具栏下载/删除,语义
+     * 绑定"当前目录列表",搜索命中可能根本不在当前目录。 */
+    selected: null as { kind: 'folder' | 'file'; id: number } | null,
+  },
 
   // Transfers 页
   transfers: [] as transfer.Transfer[],
@@ -336,6 +352,7 @@ export async function importFromRemote(pass: string): Promise<boolean> {
 export async function lock() {
   try {
     await API.Lock()
+    panelSeq++ // 在途详情响应作废:锁定后不得再挂面板
     store.detail = null
     store.folderDetail = null
     store.selection.clear()
@@ -612,9 +629,7 @@ export function searchDebounced(q: string) {
   store.search.query = q
   if (searchTimer) clearTimeout(searchTimer)
   if (!q.trim()) {
-    store.search.active = false
-    store.search.folders = []
-    store.search.files = []
+    exitSearch() // 输入清空 = 退出搜索(与退出按钮同路,清面板与行内选中)
     return
   }
   searchTimer = setTimeout(() => runSearch(q), 300)
@@ -624,13 +639,44 @@ export async function runSearch(q: string) {
   if (!q.trim()) return
   try {
     const v = await API.SearchAll(q, 100)
+    // 响应落地前先对账:查询词已被改掉或已退出搜索(输入清空),本结果作废
+    // ——否则迟到的旧响应会把已退出的搜索复活(输入框空着却显示旧结果),
+    // 或让旧词响应覆盖新词的更新一轮结果
+    if (store.search.query !== q) return
+    const wasActive = store.search.active
     store.search.active = true
     store.search.query = q
     store.search.folders = v.Folders ?? []
     store.search.files = v.Files ?? []
+    if (!wasActive) {
+      // 初次进入搜索态:右栏快照属于浏览列表,清掉换搜索态白板
+      panelSeq++ // 浏览态在途详情一并作废,迟到响应不得再挂面板
+      store.detail = null
+      store.folderDetail = null
+      store.search.selected = null
+      return
+    }
+    // 结果刷新(保存备注/改名等触发 index:changed 重跑):选中命中仍在就
+    // 保留面板(备注等已就地同步),已消失(不再命中/已删)则连同右栏收起
+    pruneSearchSelection()
   } catch (e) {
     fail(e)
   }
+}
+
+function pruneSearchSelection() {
+  const sel = store.search.selected
+  if (!sel) return
+  const alive =
+    sel.kind === 'folder'
+      ? store.search.folders.some((f) => f.ID === sel.id)
+      : store.search.files.some((h) => h.ID === sel.id)
+  if (alive) return
+  store.search.selected = null
+  // 顺带作废在途详情响应:清掉的面板不能被迟到的旧响应重新挂上
+  panelSeq++
+  if (sel.kind === 'folder') store.folderDetail = null
+  else store.detail = null
 }
 
 export function exitSearch() {
@@ -638,12 +684,24 @@ export function exitSearch() {
   store.search.query = ''
   store.search.folders = []
   store.search.files = []
+  // 搜索态的行内选中与右栏快照一并退场:退出后回到浏览列表,面板语义回归
+  // "当前目录条目"(进入搜索时浏览态快照已清,无需恢复)。panelSeq 作废
+  // 搜索命中点击的在途详情,迟到响应不得在浏览态挂上搜索快照。
+  panelSeq++
+  store.search.selected = null
+  store.detail = null
+  store.folderDetail = null
 }
 
+/** 打开文件详情(浏览态行点击与搜索态命中点击共用)。
+ * 竞态防护见 panelSeq(任何新点击作废全部在途详情)。 */
 export async function openDetail(fileID: number) {
+  const seq = ++panelSeq
   try {
     store.folderDetail = null // 文件/目录详情互斥:打开一侧收起另一侧
-    store.detail = await API.FileInfo(fileID)
+    const d = await API.FileInfo(fileID)
+    if (seq !== panelSeq) return // 在途期间又点了别的条目:本结果作废
+    store.detail = d
     if (store.detail?.HasThumb) ensureThumb(fileID)
   } catch (e) {
     fail(e)
@@ -653,17 +711,16 @@ export async function openDetail(fileID: number) {
 /** 单击目录行:右栏展示目录元数据(交互约定:单击 = 详情、双击 = 进入)。
  * name/path 由当前列表条目与面包屑合成,summary 复用列表聚合结果;先取
  * GetFolderMeta 再一次性挂上(面板无"待补齐"中间态)。文件/目录详情互斥:
- * 打开一侧即收起另一侧。 */
-let folderDetailSeq = 0
+ * 打开一侧即收起另一侧。竞态防护见顶部 panelSeq。 */
 export async function openFolderDetail(folderID: number): Promise<boolean> {
   // 目录必须还在当前列表(250ms 单击判定窗口内可能已切目录):条目不在
   // (换目录/已删)则静默放弃——面板数据要从条目与面包屑合成快照
   const entry = store.folder.entries.find((e) => e.IsFolder && e.ID === folderID)
   if (!entry) return false
-  const seq = ++folderDetailSeq
+  const seq = ++panelSeq
   try {
     const meta = await API.GetFolderMeta(folderID)
-    if (seq !== folderDetailSeq) return true // 在途期间又点了别的目录:本结果作废
+    if (seq !== panelSeq) return true // 在途期间又点了别的条目:本结果作废
     const base = store.folder.crumbs.slice(1).map((c) => c.Name).join('/')
     store.detail = null
     store.folderDetail = {
@@ -677,6 +734,23 @@ export async function openFolderDetail(folderID: number): Promise<boolean> {
   } catch (e) {
     fail(e)
     return false
+  }
+}
+
+/** 搜索态单击目录命中:右栏展示目录详情。与浏览态 openFolderDetail 同构,
+ * 但目录不在当前列表——name/path 直接取自命中行(FolderHit.Path 是目录自身
+ * 完整虚拟路径,与浏览态"面包屑合成"口径一致),summary 不在列表聚合里,
+ * 走 FolderSummaryOf 单取;meta 与 summary 并行取回后一次性挂面板(无
+ * "待补齐"中间态)。竞态防护见 panelSeq(与文件侧共用,交叉连点作废)。 */
+export async function openSearchFolderDetail(hit: index.FolderHit): Promise<void> {
+  const seq = ++panelSeq
+  try {
+    const [meta, summary] = await Promise.all([API.GetFolderMeta(hit.ID), API.FolderSummaryOf(hit.ID)])
+    if (seq !== panelSeq) return
+    store.detail = null // 文件/目录详情互斥:打开一侧收起另一侧
+    store.folderDetail = { id: hit.ID, name: hit.Name, path: hit.Path, meta, summary }
+  } catch (e) {
+    fail(e)
   }
 }
 

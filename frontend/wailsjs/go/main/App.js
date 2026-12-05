@@ -38,6 +38,10 @@ export function FileInfo(arg1) {
   return window['go']['main']['App']['FileInfo'](arg1);
 }
 
+export function FolderSummaryOf(arg1) {
+  return window['go']['main']['App']['FolderSummaryOf'](arg1);
+}
+
 export function GetAppState() {
   return window['go']['main']['App']['GetAppState']();
 }

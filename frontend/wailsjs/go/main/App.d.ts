@@ -24,6 +24,8 @@ export function EnsureFolder(arg1:string):Promise<number>;
 
 export function FileInfo(arg1:number):Promise<main.FileDetail>;
 
+export function FolderSummaryOf(arg1:number):Promise<index.FolderSummary>;
+
 export function GetAppState():Promise<main.AppState>;
 
 export function GetCover(arg1:number):Promise<main.ThumbData>;

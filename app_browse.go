@@ -102,6 +102,26 @@ func (a *App) SearchAll(query string, limit int) (v SearchView, err error) {
 	return SearchView{Folders: folders, Files: files}, nil
 }
 
+// FolderSummaryOf 任意目录的子树摘要。搜索态右栏目录详情用:命中目录可能在
+// 任意位置,不经当前列表,摘要无法从 ListFolder 的 Summaries 顺路取到,这里
+// 单独暴露 index 已有的递归聚合(与列表侧同源同口径)。folderID 0 归一为根;
+// 目录不存在或祖先已软删时报错(不可见的东西没有摘要),前端走 toast。
+func (a *App) FolderSummaryOf(folderID int64) (s index.FolderSummary, err error) {
+	defer a.panicGuard(&err)
+	db, err := a.requireDB()
+	if err != nil {
+		return s, a.wrap(err)
+	}
+	s, err = db.FolderSummary(folderID)
+	if err != nil {
+		return s, a.wrap(errs.From(err))
+	}
+	if s.CoverFileIDs == nil {
+		s.CoverFileIDs = []int64{} // 空结果归一为空 slice,JSON 里 nil 会变 null
+	}
+	return s, nil
+}
+
 // FileDetail 是 FileRow 的 GUI 投影:摊平 sql.NullInt64(其 JSON 形态是
 // {Int64,Valid} 对象,不可直接透传),并补全虚拟路径、缩略图有无与 tag。
 type FileDetail struct {

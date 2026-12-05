@@ -222,6 +222,44 @@ func TestSearchAllComposite(t *testing.T) {
 	}
 }
 
+// TestFolderSummaryOf 搜索态右栏目录详情的摘要取数:任意目录整棵子树聚合,
+// 与 ListFolder 的 Summaries 同源;根归一、软删不可见报错、空结果归一数组。
+func TestFolderSummaryOf(t *testing.T) {
+	a := newTestApp(t)
+	idA := seedFolder(t, a.db, "合集A")
+	idSub := seedFolder(t, a.db, "合集A", "子目录")
+	seedFile(t, a.db, idA, "第01话.zip", true, 100)
+	seedFile(t, a.db, idSub, "插图.png", false, 50)
+
+	s, err := a.FolderSummaryOf(idA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.FileCount != 2 || s.PackCount != 1 || s.TotalSize != 150 {
+		t.Fatalf("合集A 摘要不符:%+v", s)
+	}
+	if s.CoverFileIDs == nil {
+		t.Fatalf("CoverFileIDs 应归一为数组:%+v", s)
+	}
+
+	// 0 归一为根:子树 = 全库
+	s, err = a.FolderSummaryOf(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.FileCount != 2 {
+		t.Fatalf("根摘要应含全库文件:%+v", s)
+	}
+
+	// 软删后不可见:报错而非空摘要
+	if err := a.db.SoftDeleteFolders([]int64{idSub}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.FolderSummaryOf(idSub); err == nil {
+		t.Fatal("软删目录应报错,得到空错误")
+	}
+}
+
 // TestSplitVirtualPath 路径拆分:容忍 "./" 与空段,拒绝 ".."。
 func TestSplitVirtualPath(t *testing.T) {
 	segs, err := splitVirtualPath("./合集//子目录/.")

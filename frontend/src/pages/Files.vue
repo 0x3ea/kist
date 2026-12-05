@@ -2,9 +2,10 @@
 // Files.vue — 主浏览页:搜索框(300ms 防抖,文件名/备注/目录名/标签)、工具栏
 // (上传文件/文件夹、新建文件夹、下载、视图切换;操作类入口已收进右键菜单,
 // 见 TODO-20)、面包屑、列表/网格双视图、右侧详情面板。
-// 条目单击 = 右栏详情/元数据,目录双击 = 进入(loadFolder);搜索态点击
-// 目录 = 直接跳进该目录(搜索结果行内已带 note/tag,不做双击)。
-import { computed, ref, watch } from 'vue'
+// 条目单击 = 右栏详情/元数据,目录双击 = 进入(loadFolder);搜索态与浏览态
+// 同构(左结果列表 + 右详情面板):文件命中单击即详情,目录命中单击详情、
+// 双击进入(同款 250ms 判定,双击不闪面板)。
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { index } from '../../wailsjs/go/models'
 import {
   store,
@@ -15,6 +16,7 @@ import {
   downloadSelected,
   deleteEntries,
   openDetail,
+  openSearchFolderDetail,
   askConfirm,
 } from '../store'
 import FileTable from '../components/FileTable.vue'
@@ -67,9 +69,49 @@ function openFolder(id: number) {
   loadFolder(id)
 }
 
-function openSearchFolder(id: number) {
+// ---- 搜索命中行点击(效果与浏览态直接选中一致:右栏详情 + 行内高亮)----
+// 文件命中:单击即详情。目录命中:与 FileTable 同款 250ms 单击判定——
+// 双击进入目录前必先落一次 click,直接挂面板会先闪一下再导航。
+
+function isHitSel(kind: 'folder' | 'file', id: number): boolean {
+  const s = store.search.selected
+  return !!s && s.kind === kind && s.id === id
+}
+
+function onFileHit(id: number) {
+  store.search.selected = { kind: 'file', id }
+  openDetail(id)
+}
+
+let hitClickTimer: ReturnType<typeof setTimeout> | null = null
+
+function onFolderHit(f: index.FolderHit) {
+  if (hitClickTimer) {
+    clearTimeout(hitClickTimer)
+    hitClickTimer = null
+    return // 双击的第二击:让位 dblclick
+  }
+  hitClickTimer = setTimeout(() => {
+    hitClickTimer = null
+    // 判定窗口内已退出搜索(清空输入/换库):面板语义已回归浏览列表,静默放弃
+    if (!store.search.active) return
+    store.search.selected = { kind: 'folder', id: f.ID }
+    openSearchFolderDetail(f)
+  }, 250)
+}
+
+function onFolderHitDbl(id: number) {
+  if (hitClickTimer) {
+    clearTimeout(hitClickTimer)
+    hitClickTimer = null
+  }
   openFolder(id)
 }
+
+// 页面卸载时撤掉挂起的单击判定,免得定时器在搜索态外落地
+onUnmounted(() => {
+  if (hitClickTimer) clearTimeout(hitClickTimer)
+})
 
 function onUpload(kind: 'files' | 'folder') {
   upload(kind)
@@ -190,30 +232,47 @@ const ctxItems = computed<CtxItem[]>(() => {
       </button>
     </div>
 
-    <!-- 搜索结果态 -->
-    <div v-if="store.search.active" class="search-results">
-      <div class="search-head">
-        <span>“{{ store.search.query }}” 的结果:{{ store.search.folders.length }} 个目录 · {{ store.search.files.length }} 个文件</span>
-        <button @click="((query = ''), exitSearch())">退出搜索</button>
-      </div>
-      <div class="search-list">
-        <div v-for="f in store.search.folders" :key="'f' + f.ID" class="hit folder" @click="openSearchFolder(f.ID)">
-          <span class="kind"><component :is="folderKind.icon" :size="15" :color="folderKind.color" /></span>
-          <span class="name">{{ f.Name }}</span>
-          <span class="dim">{{ f.Path }}</span>
-          <span v-if="f.Note" class="dim note">{{ f.Note }}</span>
-          <span v-for="t in f.Tags" :key="t" class="tag">#{{ t }}</span>
+    <!-- 搜索结果态:左结果列表 + 右详情面板,与浏览态 .body 同构 -->
+    <div v-if="store.search.active" class="body">
+      <div class="search-results">
+        <div class="search-head">
+          <span>“{{ store.search.query }}” 的结果:{{ store.search.folders.length }} 个目录 · {{ store.search.files.length }} 个文件</span>
+          <button @click="((query = ''), exitSearch())">退出搜索</button>
         </div>
-        <div v-for="h in store.search.files" :key="h.ID" class="hit" @click="openDetail(h.ID)">
-          <span class="kind"><component :is="fileKind(h.Name).icon" :size="15" :color="fileKind(h.Name).color" /></span>
-          <span class="name">{{ h.Name }}</span>
-          <span class="dim">{{ h.Path }}</span>
-          <span class="dim size">{{ humanSize(h.Size) }}</span>
-          <span v-if="h.Note" class="dim note">{{ h.Note }}</span>
-          <span v-for="t in h.Tags" :key="t" class="tag">#{{ t }}</span>
+        <div class="search-list">
+          <div
+            v-for="f in store.search.folders"
+            :key="'f' + f.ID"
+            class="hit folder"
+            :class="{ sel: isHitSel('folder', f.ID) }"
+            title="单击查看详情,双击进入目录"
+            @click="onFolderHit(f)"
+            @dblclick="onFolderHitDbl(f.ID)"
+          >
+            <span class="kind"><component :is="folderKind.icon" :size="15" :color="folderKind.color" /></span>
+            <span class="name">{{ f.Name }}</span>
+            <span class="dim">{{ f.Path }}</span>
+            <span v-if="f.Note" class="dim note">{{ f.Note }}</span>
+            <span v-for="t in f.Tags" :key="t" class="tag">#{{ t }}</span>
+          </div>
+          <div
+            v-for="h in store.search.files"
+            :key="h.ID"
+            class="hit"
+            :class="{ sel: isHitSel('file', h.ID) }"
+            @click="onFileHit(h.ID)"
+          >
+            <span class="kind"><component :is="fileKind(h.Name).icon" :size="15" :color="fileKind(h.Name).color" /></span>
+            <span class="name">{{ h.Name }}</span>
+            <span class="dim">{{ h.Path }}</span>
+            <span class="dim size">{{ humanSize(h.Size) }}</span>
+            <span v-if="h.Note" class="dim note">{{ h.Note }}</span>
+            <span v-for="t in h.Tags" :key="t" class="tag">#{{ t }}</span>
+          </div>
+          <div v-if="store.search.folders.length === 0 && store.search.files.length === 0" class="no-hit">没有命中</div>
         </div>
-        <div v-if="store.search.folders.length === 0 && store.search.files.length === 0" class="no-hit">没有命中</div>
       </div>
+      <DetailPanel />
     </div>
 
     <!-- 正常浏览态 -->
@@ -333,9 +392,10 @@ const ctxItems = computed<CtxItem[]>(() => {
   min-width: 0;
 }
 
-/* 搜索结果 */
+/* 搜索结果:与 .list-wrap 同为 .body 行布局的可滚动左栏 */
 .search-results {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -367,6 +427,11 @@ const ctxItems = computed<CtxItem[]>(() => {
 
 .hit:hover {
   background: var(--panel);
+}
+
+/* 命中行选中态:与列表视图 tr.sel 同款底色(置后,选中+悬停时保持选中色) */
+.hit.sel {
+  background: rgba(79, 140, 255, 0.12);
 }
 
 /* 类型图标列:SVG 与文字基线对齐会偏低,固定列宽 + 居中更稳 */
