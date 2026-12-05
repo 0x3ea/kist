@@ -1,9 +1,12 @@
 <script setup lang="ts">
-// Transfers.vue — 传输页:进度列表 + 取消。数据源 store.transfers
+// Transfers.vue — 传输页:进度列表 + 速率 + 取消。数据源 store.transfers
 // (transfers:changed 全量 / transfer:update 增量),初始 Transfers() 拉快照。
+// 速率由核心侧按 5s 滑窗算好随快照带出(speedBps):单行显示直接用,总速率
+// = 各任务求和(↑ 含上传与出站箱 push,↓ 下载);静默归零也由核心侧巡检,
+// 前端不需要自己的计时器。
 import { computed, ref } from 'vue'
 import { store, cancelTransfer } from '../store'
-import { humanSize, phaseText, isRunningPhase as running } from '../format'
+import { humanRate, humanSize, phaseText, isRunningPhase as running } from '../format'
 
 const hideDone = ref(true)
 
@@ -15,12 +18,25 @@ function pct(t: { bytesDone: number; bytesTotal: number }): number {
 const list = computed(() =>
   hideDone.value ? store.transfers.filter((t) => running(t.phase)) : store.transfers,
 )
+
+// 总速率:只在网络阶段有值,按方向分侧求和;0 时不占位。speedBps 带
+// omitempty(核心侧生成),JSON 里缺席即 undefined——?? 0 兜底
+const upRate = computed(() =>
+  store.transfers.reduce((s, t) => s + (t.kind !== 'download' && (t.speedBps ?? 0) > 0 ? (t.speedBps ?? 0) : 0), 0),
+)
+const downRate = computed(() =>
+  store.transfers.reduce((s, t) => s + (t.kind === 'download' && (t.speedBps ?? 0) > 0 ? (t.speedBps ?? 0) : 0), 0),
+)
 </script>
 
 <template>
   <div class="transfers">
     <div class="head">
-      <span>传输队列({{ store.transfers.filter((t) => running(t.phase)).length }} 个进行中)</span>
+      <div class="head-left">
+        <span>传输队列({{ store.transfers.filter((t) => running(t.phase)).length }} 个进行中)</span>
+        <span v-if="upRate > 0" class="total-rate up" title="上传总速率(含出站箱 push)">↑ {{ humanRate(upRate) }}</span>
+        <span v-if="downRate > 0" class="total-rate down" title="下载总速率">↓ {{ humanRate(downRate) }}</span>
+      </div>
       <label class="check">
         <input v-model="hideDone" type="checkbox" />
         只看进行中
@@ -41,6 +57,7 @@ const list = computed(() =>
           <span class="bytes">
             {{ humanSize(t.bytesDone) }}<template v-if="t.bytesTotal > 0"> / {{ humanSize(t.bytesTotal) }}</template>
           </span>
+          <span class="rate" :title="t.kind !== 'download' ? '上传速率' : '下载速率'">{{ humanRate(t.speedBps) }}</span>
           <button v-if="running(t.phase)" class="cancel" @click="cancelTransfer(t.id)">取消</button>
         </div>
       </div>
@@ -63,6 +80,24 @@ const list = computed(() =>
   padding: 10px 14px;
   color: var(--dim);
   border-bottom: 1px solid var(--line);
+}
+
+.head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 总速率:方向分色,零速率不占位(v-if 已保证) */
+.total-rate.up {
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.total-rate.down {
+  color: var(--ok);
+  font-size: 12px;
 }
 
 .check {
@@ -178,6 +213,15 @@ const list = computed(() =>
   color: var(--dim);
   font-size: 12px;
   min-width: 110px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+/* 单行速率:定宽占位,有速/无速切换与数字宽窄变化都不推动进度条 */
+.rate {
+  color: var(--dim);
+  font-size: 12px;
+  min-width: 62px;
   text-align: right;
   flex-shrink: 0;
 }

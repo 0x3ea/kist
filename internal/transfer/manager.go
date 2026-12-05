@@ -41,9 +41,13 @@ type Transfer struct {
 	Phase      string `json:"phase"`
 	BytesDone  int64  `json:"bytesDone"`
 	BytesTotal int64  `json:"bytesTotal"`
-	StartedAt  int64  `json:"startedAt"`
-	FinishedAt int64  `json:"finishedAt"`
-	Err        string `json:"err,omitempty"`
+	// SpeedBPS 是最近滑窗的网络速率(字节/秒):窗口首尾差商,只在网络阶段
+	// (uploading/downloading)有值——阶段切换即清零重算,静默超过 speedStall
+	// (重试退避/对端卡死)由巡检归零,GUI 汇总总速率、单行显示都用它。
+	SpeedBPS   float64 `json:"speedBps,omitempty"`
+	StartedAt  int64   `json:"startedAt"`
+	FinishedAt int64   `json:"finishedAt"`
+	Err        string  `json:"err,omitempty"`
 }
 
 // Deps 是管线的全部外部依赖;MK 返回 false 表示未解锁,任务以 LOCKED 失败
@@ -92,6 +96,20 @@ type Manager struct {
 	running  int
 	cancels  map[string]context.CancelFunc
 	lastEmit map[string]time.Time
+	speeds   map[string][]speedSample // 传输 ID → 速率滑窗(GUI 总速率/单行速率的数据源)
+}
+
+// 速率滑窗常量:采样在 setProgress 顺路收集,窗口差商抹平块粒度的锯齿。
+const (
+	speedSampleGap = 100 * time.Millisecond // 采样合并间隔:更密的进度回调只记最新一次
+	speedWindow    = 5 * time.Second        // 滑窗长度:速率 = 窗口首尾字节差商
+	speedStall     = 3 * time.Second        // 静默判停:尾采样后超过该时长无新采样 → 速率归零
+)
+
+// speedSample 是滑窗里的一个采样点(时刻 + 累计网络字节)。
+type speedSample struct {
+	t time.Time
+	b int64
 }
 
 // NewManager 构造管线。单实例假设:构造时清空 /tmp/kist 下上次进程的残留临时文件。
@@ -107,6 +125,7 @@ func NewManager(d Deps) *Manager {
 		m:        map[string]*Transfer{},
 		cancels:  map[string]context.CancelFunc{},
 		lastEmit: map[string]time.Time{},
+		speeds:   map[string][]speedSample{},
 	}
 	m.cond = sync.NewCond(&m.mu)
 	if err := os.RemoveAll(tempRoot()); err != nil {
@@ -116,6 +135,7 @@ func NewManager(d Deps) *Manager {
 		slog.Warn("重建临时目录失败", "dir", tempRoot(), "err", err)
 	}
 	go m.dispatch()
+	go m.speedWatch()
 	return m
 }
 
@@ -522,6 +542,9 @@ func (m *Manager) worker(j *job) {
 		tr.Phase = PhaseDone
 	}
 	tr.FinishedAt = time.Now().Unix()
+	tr.SpeedBPS = 0 // 终态无速率可言;速率状态一并退场
+	delete(m.speeds, tr.ID)
+	delete(m.lastEmit, tr.ID)
 	m.cond.Broadcast()
 	m.mu.Unlock()
 	m.emitSnapshot(tr)
@@ -571,7 +594,9 @@ func (m *Manager) Idle() bool {
 	return m.running == 0 && len(m.pending) == 0
 }
 
-// setPhase 更新阶段;阶段变化总是外发事件。
+// setPhase 更新阶段;阶段变化总是外发事件。速率窗口随阶段切换清空——
+// 加密→上传的字节口径在阶段边界断裂(加密不计网络字节),旧窗口跨阶段
+// 差商没有意义,新阶段从首个采样重新起算。
 func (m *Manager) setPhase(tr *Transfer, phase string) {
 	m.mu.Lock()
 	if tr.Phase == phase {
@@ -579,6 +604,8 @@ func (m *Manager) setPhase(tr *Transfer, phase string) {
 		return
 	}
 	tr.Phase = phase
+	tr.SpeedBPS = 0
+	delete(m.speeds, tr.ID)
 	m.mu.Unlock()
 	m.emitSnapshot(tr)
 }
@@ -586,15 +613,97 @@ func (m *Manager) setPhase(tr *Transfer, phase string) {
 // setProgress 更新进度;按 200ms 节流外发。
 func (m *Manager) setProgress(tr *Transfer, done int64) {
 	m.mu.Lock()
-	tr.BytesDone = done
-	should := time.Since(m.lastEmit[tr.ID]) > 200*time.Millisecond
-	if should {
-		m.lastEmit[tr.ID] = time.Now()
-	}
+	should := m.applyProgressLocked(tr, done, time.Now())
 	m.mu.Unlock()
 	if should {
 		m.emitSnapshot(tr)
 	}
+}
+
+// applyProgressLocked 记录进度并顺路更新速率滑窗(锁内纯逻辑,时刻注入可测);
+// 返回是否到了 200ms 外发节流点。
+func (m *Manager) applyProgressLocked(tr *Transfer, done int64, now time.Time) bool {
+	tr.BytesDone = done
+	w := appendSpeedSample(m.speeds[tr.ID], speedSample{t: now, b: done})
+	m.speeds[tr.ID] = w
+	if rate, ok := windowRate(w); ok {
+		tr.SpeedBPS = rate
+	}
+	should := now.Sub(m.lastEmit[tr.ID]) > 200*time.Millisecond
+	if should {
+		m.lastEmit[tr.ID] = now
+	}
+	return should
+}
+
+// speedWatch 每秒巡检一次:窗口差商只在有新采样时重算,重试退避/对端卡死
+// 期间没有进度回调,不巡检会让 UI 停在过期速率上——尾采样静默超过
+// speedStall 即归零并外发一次快照。
+func (m *Manager) speedWatch() {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for range tick.C {
+		var stale []*Transfer
+		m.mu.Lock()
+		now := time.Now()
+		for id, w := range m.speeds {
+			if !staleSpeed(w, now) {
+				continue
+			}
+			if tr := m.m[id]; tr != nil && tr.SpeedBPS != 0 {
+				tr.SpeedBPS = 0
+				stale = append(stale, tr)
+			}
+		}
+		m.mu.Unlock()
+		for _, tr := range stale {
+			m.emitSnapshot(tr)
+		}
+	}
+}
+
+// appendSpeedSample 向滑窗追加采样:字节回退(PUT 重试体从头重发)时负差商
+// 无意义,清窗自本采样重建;与尾采样间隔不足 speedSampleGap 的合并(时刻与
+// 字节都取最新);窗口外的过期采样自头部丢弃。返回新窗口(共享底层数组,
+// 调用方整体回存)。
+func appendSpeedSample(w []speedSample, s speedSample) []speedSample {
+	if n := len(w); n > 0 {
+		last := w[n-1]
+		switch {
+		case s.b < last.b:
+			w = nil // 重试重发:清窗重建
+		case s.t.Sub(last.t) < speedSampleGap:
+			w[n-1] = s // 密集回调合并:只留最新
+			return trimSpeedWindow(w, s.t)
+		}
+	}
+	w = append(w, s)
+	return trimSpeedWindow(w, s.t)
+}
+
+func trimSpeedWindow(w []speedSample, now time.Time) []speedSample {
+	for len(w) > 1 && now.Sub(w[0].t) > speedWindow {
+		w = w[1:]
+	}
+	return w
+}
+
+// windowRate 窗口首尾字节差商(字节/秒);样本不足两点或时长短于采样间隔
+// (差商会炸成天文数字)时返回 false。
+func windowRate(w []speedSample) (float64, bool) {
+	if len(w) < 2 {
+		return 0, false
+	}
+	dt := w[len(w)-1].t.Sub(w[0].t).Seconds()
+	if dt < speedSampleGap.Seconds() {
+		return 0, false
+	}
+	return float64(w[len(w)-1].b-w[0].b) / dt, true
+}
+
+// staleSpeed 报告窗口是否已静默超过 speedStall(无新采样,速率该归零)。
+func staleSpeed(w []speedSample, now time.Time) bool {
+	return len(w) > 0 && now.Sub(w[len(w)-1].t) > speedStall
 }
 
 func (m *Manager) setTotal(tr *Transfer, total int64) {

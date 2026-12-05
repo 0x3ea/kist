@@ -8,6 +8,12 @@ export function humanSize(n: number): string {
   return `${n}B`
 }
 
+/** 速率(字节/秒):humanSize 同款阶梯 + "/s";非正值返回空串(调用方免判) */
+export function humanRate(bps: number | null | undefined): string {
+  if (!bps || bps <= 0) return ''
+  return humanSize(bps) + '/s'
+}
+
 /** 统一年月日(“← 2025-08-01”形态),不省年份 */
 export function shortTime(unix: number): string {
   if (!unix) return ''

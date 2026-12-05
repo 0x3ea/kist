@@ -639,6 +639,7 @@ export namespace transfer {
 	    phase: string;
 	    bytesDone: number;
 	    bytesTotal: number;
+	    speedBps?: number;
 	    startedAt: number;
 	    finishedAt: number;
 	    err?: string;
@@ -656,6 +657,7 @@ export namespace transfer {
 	        this.phase = source["phase"];
 	        this.bytesDone = source["bytesDone"];
 	        this.bytesTotal = source["bytesTotal"];
+	        this.speedBps = source["speedBps"];
 	        this.startedAt = source["startedAt"];
 	        this.finishedAt = source["finishedAt"];
 	        this.err = source["err"];
