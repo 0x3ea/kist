@@ -18,6 +18,10 @@ export function CreateAccount(arg1) {
   return window['go']['main']['App']['CreateAccount'](arg1);
 }
 
+export function DeferUploadPaths(arg1, arg2) {
+  return window['go']['main']['App']['DeferUploadPaths'](arg1, arg2);
+}
+
 export function DeleteDrive(arg1) {
   return window['go']['main']['App']['DeleteDrive'](arg1);
 }
@@ -88,6 +92,18 @@ export function Lock() {
 
 export function MoveEntries(arg1, arg2, arg3) {
   return window['go']['main']['App']['MoveEntries'](arg1, arg2, arg3);
+}
+
+export function OpenOutboxDir() {
+  return window['go']['main']['App']['OpenOutboxDir']();
+}
+
+export function OutboxList() {
+  return window['go']['main']['App']['OutboxList']();
+}
+
+export function OutboxVerify() {
+  return window['go']['main']['App']['OutboxVerify']();
 }
 
 export function PickDir() {

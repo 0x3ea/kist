@@ -995,15 +995,63 @@ export function goTransfers() {
   store.page = 'transfers'
 }
 
-export async function upload(kind: 'files' | 'folder') {
+/** 上传入队。manual = 手动上传(423 网盘):只加密+记账,产物落本地出站箱
+ * 不发 PUT——搬运与收账见「上传 → 出站箱」面板(CLI outbox 同一机制)。 */
+export async function upload(kind: 'files' | 'folder', manual = false) {
   try {
     // 文件夹走多选目录对话框(空表=取消,静默返回);核心管线一目录一任务(叶子打包)
     const paths = kind === 'files' ? await API.PickFiles() : await API.PickDirs()
     const picked = paths.filter((p) => p)
     if (picked.length === 0) return
-    const n = await API.UploadPaths(picked, store.folder.id)
-    toast('info', `已入队 ${n} 个任务`)
+    const n = manual
+      ? await API.DeferUploadPaths(picked, store.folder.id)
+      : await API.UploadPaths(picked, store.folder.id)
+    toast('info', manual ? `已加密 ${n} 个任务入出站箱,搬运与检查见「上传 → 出站箱」` : `已入队 ${n} 个任务`)
     goTransfers()
+  } catch (e) {
+    fail(e)
+  }
+}
+
+// ---- 出站箱(手动上传闭环:清单 → 手工搬运 → 检查收账)----
+
+export const outbox = reactive<{ items: main.OutboxItem[]; loading: boolean }>({
+  items: [],
+  loading: false,
+})
+
+export async function loadOutbox() {
+  outbox.loading = true
+  try {
+    outbox.items = (await API.OutboxList()) ?? []
+  } catch (e) {
+    fail(e)
+  } finally {
+    outbox.loading = false
+  }
+}
+
+/** 手工搬运后检查:远端已有且大小相符 → 收账转已上传、删本地产物。
+ * 返回逐笔结果(缺转移交调用方展示);列表随后已刷新。 */
+export async function verifyOutbox(): Promise<transfer.VerifyResult[] | null> {
+  const done = setBusy('检查出站箱…')
+  try {
+    const rs = (await API.OutboxVerify()) ?? []
+    await loadOutbox()
+    return rs
+  } catch (e) {
+    fail(e)
+    return null
+  } finally {
+    done()
+  }
+}
+
+/** 在系统文件管理器里打开出站箱目录(搬运起点) */
+export async function openOutboxDir() {
+  try {
+    const dir = await API.OpenOutboxDir()
+    toast('info', `出站箱:${dir}`)
   } catch (e) {
     fail(e)
   }

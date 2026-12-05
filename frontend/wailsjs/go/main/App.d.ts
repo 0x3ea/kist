@@ -14,6 +14,8 @@ export function ChangePassphrase(arg1:string,arg2:string):Promise<void>;
 
 export function CreateAccount(arg1:string):Promise<void>;
 
+export function DeferUploadPaths(arg1:Array<string>,arg2:number):Promise<number>;
+
 export function DeleteDrive(arg1:string):Promise<void>;
 
 export function DeleteEntries(arg1:Array<number>,arg2:Array<number>):Promise<void>;
@@ -49,6 +51,12 @@ export function ListFolder(arg1:number):Promise<main.FolderView>;
 export function Lock():Promise<void>;
 
 export function MoveEntries(arg1:Array<number>,arg2:Array<number>,arg3:number):Promise<void>;
+
+export function OpenOutboxDir():Promise<string>;
+
+export function OutboxList():Promise<Array<main.OutboxItem>>;
+
+export function OutboxVerify():Promise<Array<transfer.VerifyResult>>;
 
 export function PickDir():Promise<string>;
 

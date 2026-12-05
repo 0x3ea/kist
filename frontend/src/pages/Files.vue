@@ -27,13 +27,29 @@ import MoveDialog from '../components/MoveDialog.vue'
 import MetaDialog from '../components/MetaDialog.vue'
 import NewFolderDialog from '../components/NewFolderDialog.vue'
 import RenameDialog from '../components/RenameDialog.vue'
+import OutboxDialog from '../components/OutboxDialog.vue'
 import ContextMenu, { type CtxItem } from '../components/ContextMenu.vue'
 import { humanSize } from '../format'
 import { fileKind, folderKind } from '../fileIcon'
+import { Upload } from 'lucide-vue-next'
 
 const query = ref('')
 const showMove = ref(false)
 const showNewFolder = ref(false)
+const showOutbox = ref(false)
+
+// 上传悬浮菜单:移入展开、移出收起(点击可强制切换);条目点击后收起
+const uploadMenu = ref(false)
+
+function startUpload(kind: 'files' | 'folder', manual = false) {
+  uploadMenu.value = false
+  upload(kind, manual)
+}
+
+function openOutbox() {
+  uploadMenu.value = false
+  showOutbox.value = true
+}
 // 换库(TODO-21):store 侧统一回根目录清缓存,这里只清页面本地的搜索词
 watch(
   () => store.driveSwitchSeq,
@@ -120,10 +136,6 @@ function onFolderHitDbl(id: number) {
 onUnmounted(() => {
   if (hitClickTimer) clearTimeout(hitClickTimer)
 })
-
-function onUpload(kind: 'files' | 'folder') {
-  upload(kind)
-}
 
 async function onDelete() {
   const n = selTotal.value
@@ -231,8 +243,24 @@ const ctxItems = computed<CtxItem[]>(() => {
         @input="onSearch(($event.target as HTMLInputElement).value)"
       />
       <span class="spacer" />
-      <button @click="onUpload('files')">上传文件</button>
-      <button @click="onUpload('folder')">上传文件夹</button>
+      <!-- 上传悬浮菜单:直接上传 / 手动上传(423 网盘:只加密记账,产物手工
+           搬运后经出站箱检查收账)/ 出站箱入口,收拢原两个上传按钮 -->
+      <div class="upload-menu" @mouseleave="uploadMenu = false">
+        <button class="upload-toggle" @mouseenter="uploadMenu = true" @click="uploadMenu = !uploadMenu">
+          <Upload :size="14" />
+          上传
+          <span class="caret">▾</span>
+        </button>
+        <div v-if="uploadMenu" class="menu">
+          <button @click="startUpload('files')">上传文件</button>
+          <button @click="startUpload('folder')">上传文件夹</button>
+          <div class="menu-sep" />
+          <button @click="startUpload('files', true)" title="只加密+记账不发 PUT:产物落本地出站箱,手工搬运后经出站箱检查收账">手动上传:文件</button>
+          <button @click="startUpload('folder', true)" title="只加密+记账不发 PUT:产物落本地出站箱,手工搬运后经出站箱检查收账">手动上传:文件夹</button>
+          <div class="menu-sep" />
+          <button @click="openOutbox">出站箱…</button>
+        </div>
+      </div>
       <button @click="showNewFolder = true">新建文件夹</button>
       <button :disabled="selTotal === 0" title="文件与目录皆可;目录按虚拟结构整棵还原" @click="downloadSelected">下载</button>
       <button class="view" :title="store.view === 'grid' ? '切到列表' : '切到网格'" @click="store.view = store.view === 'grid' ? 'list' : 'grid'">
@@ -305,6 +333,7 @@ const ctxItems = computed<CtxItem[]>(() => {
 
     <MoveDialog v-if="showMove" @close="showMove = false" />
     <NewFolderDialog v-if="showNewFolder" @close="showNewFolder = false" />
+    <OutboxDialog v-if="showOutbox" @close="showOutbox = false" />
     <RenameDialog
       v-if="renameTarget"
       :kind="renameTarget.kind"
@@ -351,6 +380,63 @@ const ctxItems = computed<CtxItem[]>(() => {
 .view {
   width: 40px;
   padding: 7px 0;
+}
+
+/* 上传悬浮菜单:按钮相对定位,面板绝对悬挂其下(悬浮展开,移出收起) */
+.upload-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.upload-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.caret {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  min-width: 150px;
+  padding: 4px 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+}
+
+/* 菜单条目:覆写全局 button 样式,左对齐全宽命中区 */
+.menu button {
+  text-align: left;
+  padding: 8px 16px;
+  background: none;
+  border: none;
+  border-radius: 0;
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+  width: 100%;
+}
+
+.menu button:hover {
+  background: var(--panel-2);
+  color: var(--accent);
+}
+
+.menu-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 0;
 }
 
 .breadcrumb {

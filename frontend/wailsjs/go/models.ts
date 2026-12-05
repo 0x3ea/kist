@@ -532,6 +532,28 @@ export namespace main {
 	        this.DryRun = source["DryRun"];
 	    }
 	}
+	export class OutboxItem {
+	    Blob: string;
+	    Size: number;
+	    Kind: string;
+	    Owner: string;
+	    DestPath: string;
+	    Missing: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new OutboxItem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Blob = source["Blob"];
+	        this.Size = source["Size"];
+	        this.Kind = source["Kind"];
+	        this.Owner = source["Owner"];
+	        this.DestPath = source["DestPath"];
+	        this.Missing = source["Missing"];
+	    }
+	}
 	export class SearchView {
 	    Folders: index.FolderHit[];
 	    Files: index.FileHit[];
@@ -661,6 +683,22 @@ export namespace transfer {
 	        this.startedAt = source["startedAt"];
 	        this.finishedAt = source["finishedAt"];
 	        this.err = source["err"];
+	    }
+	}
+	export class VerifyResult {
+	    Blob: string;
+	    Action: string;
+	    Detail: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VerifyResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Blob = source["Blob"];
+	        this.Action = source["Action"];
+	        this.Detail = source["Detail"];
 	    }
 	}
 
