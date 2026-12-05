@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"kist/internal/config"
 	"kist/internal/crypto"
 	"kist/internal/index"
 )
@@ -310,11 +309,11 @@ func (m *Manager) deferUpload(j *job, row index.FileRow, blobPath string, cover 
 	if err != nil {
 		return err
 	}
-	if err := moveArtifact(blobPath, config.OutboxDir(), row.BlobName); err != nil {
+	if err := moveArtifact(blobPath, outboxSourceDir(), row.BlobName); err != nil {
 		return err
 	}
 	if cover != nil {
-		if err := moveArtifact(cover.path, config.OutboxDir(), cover.name); err != nil {
+		if err := moveArtifact(cover.path, outboxCoverDir(), cover.name); err != nil {
 			return err
 		}
 	}

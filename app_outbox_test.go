@@ -111,6 +111,14 @@ func TestOutboxManualFlow(t *testing.T) {
 	if !strings.Contains(ci.Owner, "封面:") {
 		t.Fatalf("封面属主应为可读名:%+v", ci)
 	}
+	// 双子目录布局:文件产物在 source/,封面产物在 covers/(与远端命名空间
+	// 同构,目录即搬运指引)
+	if _, serr := os.Stat(transfer.OutboxSourcePath(fi.Blob)); serr != nil {
+		t.Fatalf("文件产物应在 source/ 子目录:%v", serr)
+	}
+	if _, serr := os.Stat(transfer.OutboxCoverPath(ci.Blob)); serr != nil {
+		t.Fatalf("封面产物应在 covers/ 子目录:%v", serr)
+	}
 
 	// 未搬运先检查:全部 missing,账不动
 	rs, err := a.OutboxVerify()
@@ -132,7 +140,10 @@ func TestOutboxManualFlow(t *testing.T) {
 	// 手工搬运:产物字节按 DestPath 原样 PUT(父目录逐级建)
 	for _, it := range items {
 		davMkdirs(t, srv.URL, path.Dir(it.DestPath))
-		art, err := os.ReadFile(transfer.OutboxArtifactPath(it.Blob))
+		art, err := os.ReadFile(transfer.OutboxSourcePath(it.Blob))
+		if it.Kind != "file" {
+			art, err = os.ReadFile(transfer.OutboxCoverPath(it.Blob))
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,7 +187,7 @@ func TestOutboxNoArtifact(t *testing.T) {
 	if err != nil || len(items) != 1 {
 		t.Fatalf("应恰一笔挂账:%+v %v", items, err)
 	}
-	if err := os.Remove(transfer.OutboxArtifactPath(items[0].Blob)); err != nil {
+	if err := os.Remove(transfer.OutboxSourcePath(items[0].Blob)); err != nil {
 		t.Fatal(err)
 	}
 	items, err = a.OutboxList()

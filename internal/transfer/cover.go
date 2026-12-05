@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"kist/internal/config"
 	"kist/internal/crypto"
 	"kist/internal/index"
 )
@@ -154,7 +153,7 @@ func (m *Manager) importCover(ctx context.Context, td ThumbData,
 	}); err != nil {
 		return false, err
 	}
-	if err := moveArtifact(cover.path, config.OutboxDir(), cover.name); err != nil {
+	if err := moveArtifact(cover.path, outboxCoverDir(), cover.name); err != nil {
 		return false, err
 	}
 	return true, nil

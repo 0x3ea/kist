@@ -184,12 +184,14 @@ kistctl rename 42 新话名.epub            # 文件重命名(按 uuid|id 指认
 
 ```bash
 KIST_PASS='我的加密口令' kistctl put 大视频.mp4 --dest /视频 --defer
-# 产物落在本地 outbox/,索引立即记为「待上传」;此时 get 会提示先完成上传
+# 产物落在本地 outbox/(source/ 文件产物、covers/ 封面产物,与远端布局同构),
+# 索引立即记为「待上传」;此时 get 会提示先完成上传
 
 kistctl outbox list                # 查看待上传对象、对应文件与产物占用
 kistctl outbox push --all          # 方式一:网络好时让 kist 自己重传(免重新加密)
-kistctl outbox verify              # 方式二收账:用网盘官方客户端把 outbox/ 里的
-                                   # 密文文件(保持原文件名)上传到远端 /kist/,
+kistctl outbox verify              # 方式二收账:用网盘官方客户端把 outbox/source/ 与
+                                   # outbox/covers/ 里的密文文件(保持原文件名)分别
+                                   # 上传到远端 /kist/ 与 /kist/covers/,
                                    # 再执行本命令核对大小并标记完成
 kistctl outbox discard <blob名>    # 放弃一笔:删索引记录与本地产物
 ```
@@ -237,11 +239,11 @@ KIST_HOME="$PWD/.sandbox" ./build/bin/kist   # 沙盒试用 GUI
   头部 ↑/↓ 总速率、每任务一行,重试退避等静默 3s 自动归零);在途传输关窗会先询问
 - **手动上传(423 网盘)**:部分网盘 WebDAV 传大文件恒失败(423 Locked)——
   「上传 → 手动上传」只**加密+记账**不发 PUT,产物留在本地出站箱;用网盘
-  官方客户端把「上传 → 出站箱」面板里列出的产物**保持原样文件名**搬到表中的
-  「目标位置」(文件在网盘根目录、封面在 `covers/` 子目录),回来点「检查」
-  经 WebDAV 核对收账(远端已有且大小相符 → 转已上传、删本地产物)。
-  与 CLI `put --defer` + `outbox verify` 同一机制;`outbox push`(择机重传)
-  与 `discard`(放弃一笔)仍走 CLI
+  官方客户端把出站箱里 **source/ 子目录**的产物传到网盘根目录、**covers/
+  子目录**的传到网盘 `covers/` 目录(文件名保持原样,即面板「目标位置」),
+  回来点「检查」经 WebDAV 核对收账(远端已有且大小相符 → 转已上传、删本
+  地产物)。与 CLI `put --defer` + `outbox verify` 同一机制;`outbox push`
+  (择机重传)与 `discard`(放弃一笔)仍走 CLI
 - **设置页**:网盘档案列表(增/删/改/一键切换/测试连接)、并发(1–4)/块大小、
   自动备份开关(索引变更后静默 30s 自动备份,退出前有未备份变更也会补一次)、
   立即备份、孤儿清理(预览→确认两步)、改口令(多盘同步 keyfile)、锁定

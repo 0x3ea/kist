@@ -165,7 +165,7 @@ func TestSetFileCoverDeferredOffline(t *testing.T) {
 	if err != nil || len(covers) != 1 {
 		t.Fatalf("应有一笔封面挂账:%+v %v", covers, err)
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(covers[0].BlobName)); err != nil {
+	if _, err := os.Stat(transfer.OutboxCoverPath(covers[0].BlobName)); err != nil {
 		t.Fatal("封面产物应在出站箱")
 	}
 
@@ -294,7 +294,7 @@ func TestSetFolderCoverDeferredOffline(t *testing.T) {
 	if err != nil || len(hang) != 1 {
 		t.Fatalf("应有一笔目录封面挂账:%+v %v", hang, err)
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(hang[0].BlobName)); err != nil {
+	if _, err := os.Stat(transfer.OutboxCoverPath(hang[0].BlobName)); err != nil {
 		t.Fatal("目录封面产物应在出站箱")
 	}
 

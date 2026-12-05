@@ -95,7 +95,7 @@ func TestE2EDeferCoverThenPush(t *testing.T) {
 		t.Fatalf("应有一笔封面挂账: %+v %v", covers, err)
 	}
 	coverRow := covers[0]
-	if _, err := os.Stat(transfer.OutboxArtifactPath(coverRow.BlobName)); err != nil {
+	if _, err := os.Stat(transfer.OutboxCoverPath(coverRow.BlobName)); err != nil {
 		t.Fatal("封面产物应在出站箱")
 	}
 
@@ -114,8 +114,10 @@ func TestE2EDeferCoverThenPush(t *testing.T) {
 	if err != nil || ready.BlobName != coverRow.BlobName {
 		t.Fatalf("push 后封面应 ready: %+v %v", ready, err)
 	}
-	if ents, _ := os.ReadDir(transfer.OutboxArtifactPath("")); len(ents) != 0 {
-		t.Fatalf("出站箱应清空: %v", ents)
+	for _, sub := range []string{transfer.OutboxSourcePath(""), transfer.OutboxCoverPath("")} {
+		if ents, _ := os.ReadDir(sub); len(ents) != 0 {
+			t.Fatalf("出站箱应清空: %v", ents)
+		}
 	}
 }
 
@@ -148,7 +150,7 @@ func TestE2EVerifyKeepsCoverArtifact(t *testing.T) {
 	if _, err := transfer.RunOutboxVerify(ctx, e.store, e.db); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(coverBlob)); err != nil {
+	if _, err := os.Stat(transfer.OutboxCoverPath(coverBlob)); err != nil {
 		t.Fatalf("封面产物被误删(verify 挂账集未含封面): %v", err)
 	}
 
@@ -160,7 +162,7 @@ func TestE2EVerifyKeepsCoverArtifact(t *testing.T) {
 		t.Fatal("discard 后封面引用应级联消失")
 	}
 	for _, name := range []string{f.BlobName, coverBlob} {
-		if _, err := os.Stat(transfer.OutboxArtifactPath(name)); !os.IsNotExist(err) {
+		if _, err := os.Stat(transfer.OutboxCoverPath(name)); !os.IsNotExist(err) {
 			t.Fatalf("discard 后产物应删除: %s", name)
 		}
 	}
@@ -470,7 +472,7 @@ func TestE2EFolderCoverLifecycle(t *testing.T) {
 	if err != nil || len(hang) != 1 {
 		t.Fatalf("应有一笔目录封面挂账: %+v %v", hang, err)
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(hang[0].BlobName)); err != nil {
+	if _, err := os.Stat(transfer.OutboxCoverPath(hang[0].BlobName)); err != nil {
 		t.Fatal("目录封面产物应在出站箱")
 	}
 	if _, err := e.db.GetReadyFolderCover(idA); err == nil {
@@ -487,7 +489,7 @@ func TestE2EFolderCoverLifecycle(t *testing.T) {
 	if _, err := e.db.GetReadyFolderCover(idA); err == nil {
 		t.Fatal("discard 后目录封面引用应消失")
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(hang[0].BlobName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(transfer.OutboxCoverPath(hang[0].BlobName)); !os.IsNotExist(err) {
 		t.Fatal("discard 后产物应删除")
 	}
 }

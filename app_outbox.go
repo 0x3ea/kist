@@ -22,6 +22,15 @@ import (
 	"kist/internal/transfer"
 )
 
+// artifactPathOf 出站箱产物路径(按侧别):source/ 放文件产物,covers/ 放
+// 封面产物——与远端命名空间同构,本地目录即搬运指引。
+func artifactPathOf(blob string, isCover bool) string {
+	if isCover {
+		return transfer.OutboxCoverPath(blob)
+	}
+	return transfer.OutboxSourcePath(blob)
+}
+
 // OutboxItem 出站箱一笔挂账的 GUI 投影:手工搬运需要知道产物搬到哪、对应
 // 哪个文件——索引里只有随机 blob 名,映射关系在这里摊平。
 type OutboxItem struct {
@@ -74,7 +83,7 @@ func (a *App) OutboxList() (items []OutboxItem, err error) {
 		if isCover {
 			dest = path.Join(root, remote.CoversDir, blob)
 		}
-		_, serr := os.Stat(transfer.OutboxArtifactPath(blob))
+		_, serr := os.Stat(artifactPathOf(blob, isCover))
 		items = append(items, OutboxItem{
 			Blob: blob, Size: size, Kind: kind, Owner: owner, DestPath: dest,
 			Missing: serr != nil,

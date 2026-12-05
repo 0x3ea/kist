@@ -140,7 +140,7 @@ GUI 是纯壳:**零业务逻辑,只编排 internal/***。与 CLI 的关系是同
 | config.json | 网盘档案(drives[]+active,schema v2)+ settings(0600;密码逐盘仅显式 opt-in 落盘,那是网盘密码不是口令;`cover_cache_mb` 为封面缓存预算,TODO-10) |
 | keyfile | 110B 主密钥包装(与远端同一份字节;**所有库共用一把**,TODO-21) |
 | index-<盘ID>.db | 明文索引,**每盘一库**(+WAL/SHM;旧单库 index.db 首启自动改名随迁) |
-| outbox/ | 出站箱:待上传加密产物(文件+封面,TODO-10),**有意持久**,push/verify 后清 |
+| outbox/ | 出站箱:待上传加密产物,**双子目录与远端布局同构**——`source/` 文件产物(↔ 网盘根)、`covers/` 封面产物(TODO-10 文件+目录侧,↔ 网盘 covers/),目录即手工搬运指引;**有意持久**,push/verify 后清(无主清理只扫两个子目录) |
 | covers/ | 封面明文磁盘缓存(GUI,TODO-10):`<uuid>.<ext>`(文件与目录封面共用,键=各自 uuid,防多盘共库时数字 id 相撞),LRU 预算 `cover_cache_mb` |
 | backups/ | 被替换/归档的旧索引(`index-<rev>-<ts>.db`、开新库归档的 `index-<盘ID>-<ts>.db`) |
 | kist.log | 运行日志(启动时超 5MiB 轮转留一代 .old)——回答 why |

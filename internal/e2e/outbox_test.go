@@ -49,7 +49,7 @@ func deferOne(t *testing.T, e *env, name string, size int) (index.FileRow, strin
 	if f.UploadedAt.Valid {
 		t.Fatal("uploading 行不应有 uploaded_at")
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(f.BlobName)); err != nil {
+	if _, err := os.Stat(transfer.OutboxSourcePath(f.BlobName)); err != nil {
 		t.Fatalf("产物应落在出站箱: %v", err)
 	}
 	return f, src
@@ -70,7 +70,7 @@ func TestOutboxDeferThenVerify(t *testing.T) {
 	}
 
 	// 模拟手工搬运:把产物原样 PUT 到远端
-	af, err := os.Open(transfer.OutboxArtifactPath(f.BlobName))
+	af, err := os.Open(transfer.OutboxSourcePath(f.BlobName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestOutboxDeferThenVerify(t *testing.T) {
 	if got.State != "ready" || !got.UploadedAt.Valid {
 		t.Fatalf("收账后 state=%s uploadedAt=%v", got.State, got.UploadedAt.Valid)
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(f.BlobName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(transfer.OutboxSourcePath(f.BlobName)); !os.IsNotExist(err) {
 		t.Fatal("收账后本地产物应删除")
 	}
 
@@ -147,7 +147,7 @@ func TestOutboxVerifySizeMismatch(t *testing.T) {
 	if got.State != "uploading" {
 		t.Fatal("大小不符不得收账")
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(f.BlobName)); err != nil {
+	if _, err := os.Stat(transfer.OutboxSourcePath(f.BlobName)); err != nil {
 		t.Fatal("产物应保留待重传")
 	}
 }
@@ -173,7 +173,7 @@ func TestOutboxPushSuccess(t *testing.T) {
 	if err != nil || len(blobs) != 1 || blobs[0] != f.BlobName {
 		t.Fatalf("远端应有该 blob: %v %v", blobs, err)
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(f.BlobName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(transfer.OutboxSourcePath(f.BlobName)); !os.IsNotExist(err) {
 		t.Fatal("push 成功后产物应删除")
 	}
 	outDir := t.TempDir()
@@ -204,7 +204,7 @@ func TestOutboxPushFailKeep(t *testing.T) {
 	if got.State != "uploading" {
 		t.Fatal("keep 档:行应保持 uploading")
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(f.BlobName)); err != nil {
+	if _, err := os.Stat(transfer.OutboxSourcePath(f.BlobName)); err != nil {
 		t.Fatal("keep 档:产物应保留")
 	}
 }
@@ -230,7 +230,7 @@ func TestOutboxPushFailDiscard(t *testing.T) {
 	if _, err := e.db.GetFile(f.ID); err == nil {
 		t.Fatal("discard 档:索引行应已删除")
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(f.BlobName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(transfer.OutboxSourcePath(f.BlobName)); !os.IsNotExist(err) {
 		t.Fatal("discard 档:产物应已删除")
 	}
 }
@@ -248,7 +248,7 @@ func TestOutboxDiscardAndUnowned(t *testing.T) {
 	if _, err := e.db.GetFile(f1.ID); err == nil {
 		t.Fatal("discard 后行应删除")
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(f1.BlobName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(transfer.OutboxSourcePath(f1.BlobName)); !os.IsNotExist(err) {
 		t.Fatal("discard 后产物应删除")
 	}
 
@@ -287,7 +287,7 @@ func TestOutboxDiscardAndUnowned(t *testing.T) {
 	if !foundClean {
 		t.Fatalf("无主产物应被清理: %+v", res)
 	}
-	if _, err := os.Stat(transfer.OutboxArtifactPath(f3.BlobName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(transfer.OutboxSourcePath(f3.BlobName)); !os.IsNotExist(err) {
 		t.Fatal("无主产物应已删除")
 	}
 	gcRes, err := transfer.RunGC(ctx, e.store, e.db, true)

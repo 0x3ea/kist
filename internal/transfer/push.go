@@ -17,9 +17,39 @@ import (
 	"kist/internal/remote"
 )
 
-// OutboxArtifactPath 出站箱内某个 blob 产物的路径。
-func OutboxArtifactPath(blobName string) string {
-	return filepath.Join(config.OutboxDir(), blobName)
+// 出站箱双子目录布局:source/ 放文件产物,covers/ 放封面产物(文件封面与
+// 目录封面)——与远端命名空间同构(source/ ↔ 网盘根 RootPath/<blob>,
+// covers/ ↔ RootPath/covers/<blob>),手工搬运时本地目录即指引,不易传错
+// 位置。未发版直接改,无旧扁平布局兼容。
+func outboxSourceDir() string { return filepath.Join(config.OutboxDir(), "source") }
+
+func outboxCoverDir() string { return filepath.Join(config.OutboxDir(), remote.CoversDir) }
+
+// OutboxSourcePath 出站箱 source/ 子目录内文件产物的路径。
+func OutboxSourcePath(blobName string) string { return filepath.Join(outboxSourceDir(), blobName) }
+
+// OutboxCoverPath 出站箱 covers/ 子目录内封面产物的路径;子目录名与远端
+// remote.CoversDir 同名同义,搬运两侧一眼对应。
+func OutboxCoverPath(blobName string) string { return filepath.Join(outboxCoverDir(), blobName) }
+
+// outboxArtifactPath 按账目侧别取产物路径:写入/探测/收账方都知道自己是
+// 文件账还是封面账;只有删除场景侧别未知,走 removeOutboxArtifact。
+func outboxArtifactPath(blobName string, isCover bool) string {
+	if isCover {
+		return OutboxCoverPath(blobName)
+	}
+	return OutboxSourcePath(blobName)
+}
+
+// removeOutboxArtifact 删除一笔产物:侧别未知(如 CLI discard 收到的裸
+// blob 名),两侧都试;不存在不算错。
+func removeOutboxArtifact(blobName string) error {
+	for _, p := range []string{OutboxSourcePath(blobName), OutboxCoverPath(blobName)} {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 // PushPending 把待上传文件与封面(TODO-10 文件侧,v6 目录侧)入队为 push
@@ -28,7 +58,7 @@ func (m *Manager) PushPending(ctx context.Context, files []index.FileRow, covers
 	folderCovers []index.FolderCoverRow) int {
 	queued := 0
 	for _, f := range files {
-		if _, err := os.Stat(OutboxArtifactPath(f.BlobName)); err != nil {
+		if _, err := os.Stat(OutboxSourcePath(f.BlobName)); err != nil {
 			continue
 		}
 		jctx, cancel := context.WithCancel(ctx)
@@ -40,7 +70,7 @@ func (m *Manager) PushPending(ctx context.Context, files []index.FileRow, covers
 		queued++
 	}
 	for _, c := range covers {
-		if _, err := os.Stat(OutboxArtifactPath(c.BlobName)); err != nil {
+		if _, err := os.Stat(OutboxCoverPath(c.BlobName)); err != nil {
 			continue
 		}
 		jctx, cancel := context.WithCancel(ctx)
@@ -52,7 +82,7 @@ func (m *Manager) PushPending(ctx context.Context, files []index.FileRow, covers
 		queued++
 	}
 	for _, c := range folderCovers {
-		if _, err := os.Stat(OutboxArtifactPath(c.BlobName)); err != nil {
+		if _, err := os.Stat(OutboxCoverPath(c.BlobName)); err != nil {
 			continue
 		}
 		jctx, cancel := context.WithCancel(ctx)
@@ -90,7 +120,7 @@ func (m *Manager) runPush(j *job) error {
 	} else {
 		it.blobName, it.size, it.fileID = j.file.BlobName, j.file.CipherSize, j.file.ID
 	}
-	artifact := OutboxArtifactPath(it.blobName)
+	artifact := outboxArtifactPath(it.blobName, it.isCover)
 	st, err := os.Stat(artifact)
 	if err != nil {
 		return err // 产物缺失:无法重传,行留给 discard/重新 defer
@@ -118,8 +148,12 @@ func (m *Manager) runPush(j *job) error {
 			if derr != nil {
 				slog.Warn("discard 档回滚索引失败", "blob", it.blobName, "err", derr)
 			}
-			for _, name := range append([]string{it.blobName}, coverBlobs...) {
-				if rerr := os.Remove(OutboxArtifactPath(name)); rerr != nil && !os.IsNotExist(rerr) {
+			// 主产物侧别已知(it.isCover);被连带放弃的封面账恒为封面侧
+			if rerr := os.Remove(outboxArtifactPath(it.blobName, it.isCover)); rerr != nil && !os.IsNotExist(rerr) {
+				slog.Warn("discard 档清理产物失败", "blob", it.blobName, "err", rerr)
+			}
+			for _, name := range coverBlobs {
+				if rerr := os.Remove(OutboxCoverPath(name)); rerr != nil && !os.IsNotExist(rerr) {
 					slog.Warn("discard 档清理产物失败", "blob", name, "err", rerr)
 				}
 			}
@@ -199,20 +233,26 @@ func RunOutboxVerify(ctx context.Context, store *remote.Store, db *index.DB) ([]
 			return out, err
 		}
 	}
-	// 无主产物清理:文件在、对应的活跃挂账行不在(rm/discard 后的遗留)
-	ents, err := os.ReadDir(config.OutboxDir())
-	if err != nil && !os.IsNotExist(err) {
-		return out, err
-	}
-	for _, e := range ents {
-		if e.IsDir() || pending[e.Name()] {
-			continue
+	// 无主产物清理:文件在、对应的活跃挂账行不在(rm/discard 后的遗留)。
+	// 双子目录布局下逐个子目录扫(子目录名 blob 不重复,两侧同判)
+	for _, sub := range []string{outboxSourceDir(), outboxCoverDir()} {
+		ents, err := os.ReadDir(sub)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return out, err
 		}
-		if err := os.Remove(OutboxArtifactPath(e.Name())); err != nil {
-			slog.Warn("清理无主产物失败", "name", e.Name(), "err", err)
-			continue
+		for _, e := range ents {
+			if e.IsDir() || pending[e.Name()] {
+				continue
+			}
+			if err := os.Remove(filepath.Join(sub, e.Name())); err != nil {
+				slog.Warn("清理无主产物失败", "name", e.Name(), "err", err)
+				continue
+			}
+			out = append(out, VerifyResult{e.Name(), "unowned-cleaned", "对应索引记录已不存在,产物已清理"})
 		}
-		out = append(out, VerifyResult{e.Name(), "unowned-cleaned", "对应索引记录已不存在,产物已清理"})
 	}
 	slog.Info("出站箱 verify 完成", "对象数", len(out))
 	return out, nil
@@ -220,7 +260,7 @@ func RunOutboxVerify(ctx context.Context, store *remote.Store, db *index.DB) ([]
 
 // verifyOne 对单个挂账对象 Probe 收账;封面与文件的差异只剩探测的命名空间。
 func verifyOne(ctx context.Context, store *remote.Store, db *index.DB, blobName string, want int64, isCover bool, out []VerifyResult) ([]VerifyResult, error) {
-	artifact := OutboxArtifactPath(blobName)
+	artifact := outboxArtifactPath(blobName, isCover)
 	if _, err := os.Stat(artifact); err != nil {
 		return append(out, VerifyResult{blobName, "no-artifact",
 			"索引有待上传记录但本地产物缺失:discard 后重新 put --defer"}), nil
@@ -267,11 +307,12 @@ func OutboxDiscard(db *index.DB, blobName string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(OutboxArtifactPath(blobName)); err != nil && !os.IsNotExist(err) {
+	// 目标 blob 侧别未知(CLI 收裸 blob 名),两侧都试;连带封面恒为封面侧
+	if err := removeOutboxArtifact(blobName); err != nil {
 		return err
 	}
 	for _, name := range coverBlobs {
-		if err := os.Remove(OutboxArtifactPath(name)); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(OutboxCoverPath(name)); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}

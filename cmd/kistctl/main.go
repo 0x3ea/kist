@@ -732,7 +732,7 @@ func cmdOutboxList(args []string) error {
 	total := int64(0)
 	for _, f := range files {
 		mark := ""
-		if st, err := os.Stat(transfer.OutboxArtifactPath(f.BlobName)); err != nil {
+		if st, err := os.Stat(transfer.OutboxSourcePath(f.BlobName)); err != nil {
 			mark = "  [本地产物缺失!]"
 		} else {
 			total += st.Size()
@@ -746,7 +746,7 @@ func cmdOutboxList(args []string) error {
 	}
 	for _, c := range covers {
 		mark := ""
-		if st, err := os.Stat(transfer.OutboxArtifactPath(c.BlobName)); err != nil {
+		if st, err := os.Stat(transfer.OutboxCoverPath(c.BlobName)); err != nil {
 			mark = "  [本地产物缺失!]"
 		} else {
 			total += st.Size()
@@ -764,7 +764,7 @@ func cmdOutboxList(args []string) error {
 	}
 	for _, c := range folderCovers {
 		mark := ""
-		if st, err := os.Stat(transfer.OutboxArtifactPath(c.BlobName)); err != nil {
+		if st, err := os.Stat(transfer.OutboxCoverPath(c.BlobName)); err != nil {
 			mark = "  [本地产物缺失!]"
 		} else {
 			total += st.Size()
@@ -776,8 +776,8 @@ func cmdOutboxList(args []string) error {
 		fmt.Printf("%s\t目录封面(%s)\t密文 %d 字节%s\n", c.BlobName, owner, c.Size, mark)
 	}
 	n := len(files) + len(covers) + len(folderCovers)
-	fmt.Printf("共 %d 个待上传,本地产物占用 %d 字节;手工搬运 = 把产物文件名保持原样上传到远端 %s 后执行 outbox verify\n",
-		n, total, cfgRootPath())
+	fmt.Printf("共 %d 个待上传,本地产物占用 %d 字节;手工搬运 = outbox/source/ 与 outbox/covers/ 的产物按文件名原样分别上传到远端 %s 与 %s/covers,完成后 outbox verify\n",
+		n, total, cfgRootPath(), cfgRootPath())
 	return nil
 }
 
