@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// Files.vue — 主浏览页:搜索框(300ms 防抖,文件名/备注/目录名/标签)、工具栏
+// Files.vue — 主浏览页:搜索框(300ms 防抖,文件名/备注/目录名/标签;范围 =
+// 当前目录整棵子树,根目录 = 全库,占位符与结果头标注)、工具栏
 // (上传文件/文件夹、新建文件夹、下载、视图切换;操作类入口已收进右键菜单,
 // 见 TODO-20)、面包屑、列表/网格双视图、右侧详情面板。
 // 条目单击 = 右栏详情/元数据,目录双击 = 进入(loadFolder);搜索态与浏览态
@@ -46,6 +47,13 @@ const renameTarget = ref<{ kind: 'folder' | 'file'; id: number; name: string } |
 const metaTarget = ref<{ mode: 'folder' | 'file'; id: number; name: string; pack: boolean } | null>(null)
 
 const selTotal = computed(() => store.selection.size + store.folderSelection.size)
+
+// 搜索范围 = 当前目录整棵子树(根目录 = 全库):占位符与结果头都标注,
+// 免得"怎么搜不到别的目录里的东西"被当成坏了
+const searchScopePath = computed(() => {
+  const segs = store.folder.crumbs.slice(1).map((c) => c.Name).filter(Boolean)
+  return segs.length ? '/' + segs.join('/') : ''
+})
 
 // 选中计数(面包屑栏右侧):零选不占位;文件/目录分侧计数,混选时都给
 // ——右键菜单的批量动作(移动/删除)按这个数决定禁用态,常驻可见可对账
@@ -218,7 +226,7 @@ const ctxItems = computed<CtxItem[]>(() => {
       <input
         class="search"
         type="text"
-        placeholder="搜索文件名 / 备注 / 目录 / 标签…"
+        :placeholder="searchScopePath ? `在 ${searchScopePath} 内搜索…` : '全库搜索:文件名 / 备注 / 目录 / 标签…'"
         :value="query"
         @input="onSearch(($event.target as HTMLInputElement).value)"
       />
@@ -236,7 +244,7 @@ const ctxItems = computed<CtxItem[]>(() => {
     <div v-if="store.search.active" class="body">
       <div class="search-results">
         <div class="search-head">
-          <span>“{{ store.search.query }}” 的结果:{{ store.search.folders.length }} 个目录 · {{ store.search.files.length }} 个文件</span>
+          <span>“{{ store.search.query }}”{{ searchScopePath ? ` 在 ${searchScopePath} 内` : '' }} 的结果:{{ store.search.folders.length }} 个目录 · {{ store.search.files.length }} 个文件</span>
           <button @click="((query = ''), exitSearch())">退出搜索</button>
         </div>
         <div class="search-list">

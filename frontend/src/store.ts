@@ -638,7 +638,9 @@ export function searchDebounced(q: string) {
 export async function runSearch(q: string) {
   if (!q.trim()) return
   try {
-    const v = await API.SearchAll(q, 100)
+    // 范围 = 当前目录整棵子树(根目录 = 全库);搜索态下导航被结果列表
+    // 替换,folder.id 在整个搜索会话内稳定
+    const v = await API.SearchAll(q, 100, store.folder.id)
     // 响应落地前先对账:查询词已被改掉或已退出搜索(输入清空),本结果作废
     // ——否则迟到的旧响应会把已退出的搜索复活(输入框空着却显示旧结果),
     // 或让旧词响应覆盖新词的更新一轮结果

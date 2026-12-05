@@ -184,6 +184,79 @@ func TestSearchFolders(t *testing.T) {
 	}
 }
 
+// TestSearchInScoped 限定范围检索(GUI 搜索框"当前目录"语义):活跃子树内
+// 命中、子树外不可见;子树根本身不算目录命中;软删分支整支剪除;范围根
+// 软删/不存在报错;范围=根(0)与全库 Search/SearchFolders 同口径。
+func TestSearchInScoped(t *testing.T) {
+	db := newTestDB(t)
+	idA := mustFolder(t, db, "作品A")
+	idSub := mustFolder(t, db, "作品A", "设定集")
+	idB := mustFolder(t, db, "作品B")
+	mustFileRow(t, db, row("第01话.zip", idA, true, "ready", 100, 200))
+	mustFileRow(t, db, row("notes.txt", idSub, false, "ready", 5, 400))
+	mustFileRow(t, db, row("第01话.zip", idB, true, "ready", 100, 200)) // 同名文件在范围外
+
+	// 文件:范围根下的直接文件与深层(孙辈)文件都命中,范围外同名不命中
+	hits, err := db.SearchIn("第01话", 10, idA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 || hits[0].Path != "/作品A/第01话.zip" {
+		t.Fatalf("范围内文件命中不符:%+v", hits)
+	}
+	hits, err = db.SearchIn("notes", 10, idA)
+	if err != nil || len(hits) != 1 || hits[0].Path != "/作品A/设定集/notes.txt" {
+		t.Fatalf("子树深层命中不符:%+v %v", hits, err)
+	}
+
+	// 目录:范围根本身不算命中(人已在里面),后代命中,范围外不命中
+	fhits, err := db.SearchFoldersIn("作品", 10, idA)
+	if err != nil || len(fhits) != 0 {
+		t.Fatalf("范围根本身不应命中:%+v %v", fhits, err)
+	}
+	fhits, err = db.SearchFoldersIn("设定", 10, idA)
+	if err != nil || len(fhits) != 1 || fhits[0].Path != "/作品A/设定集" {
+		t.Fatalf("后代目录命中不符:%+v %v", fhits, err)
+	}
+	fhits, err = db.SearchFoldersIn("设定", 10, idB)
+	if err != nil || len(fhits) != 0 {
+		t.Fatalf("范围外目录不应命中:%+v %v", fhits, err)
+	}
+	// 叶子目录作范围:集合剔除根本身后为空,须短路空命中而非 "IN ()" 语法错误
+	idLeaf := mustFolder(t, db, "作品C")
+	fhits, err = db.SearchFoldersIn("作品", 10, idLeaf)
+	if err != nil || len(fhits) != 0 {
+		t.Fatalf("叶子范围应空命中不报错:%+v %v", fhits, err)
+	}
+
+	// 软删分支整支剪除:设定集 软删后其内文件不再命中
+	if err := db.SoftDeleteFolders([]int64{idSub}); err != nil {
+		t.Fatal(err)
+	}
+	hits, err = db.SearchIn("notes", 10, idA)
+	if err != nil || len(hits) != 0 {
+		t.Fatalf("软删分支内文件仍命中:%+v %v", hits, err)
+	}
+
+	// 范围根本身软删/不存在:报错(范围都没了)
+	if _, err := db.SearchIn("任意", 10, idSub); err == nil {
+		t.Fatal("范围根软删应报错")
+	}
+	if _, err := db.SearchFoldersIn("任意", 10, 9999); err == nil {
+		t.Fatal("范围根不存在应报错")
+	}
+
+	// 范围=根(0 归一)与全库口径一致:两处同名文件都在
+	hits, err = db.SearchIn("第01话", 10, 0)
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("根范围应等于全库:%+v %v", hits, err)
+	}
+	glob, err := db.Search("第01话", 10)
+	if err != nil || len(glob) != 2 {
+		t.Fatalf("全库基线:%+v %v", glob, err)
+	}
+}
+
 // buildSeries 建标准测试树:
 //
 //	/作品A

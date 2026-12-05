@@ -138,8 +138,8 @@ export function SaveWebDAVConfig(arg1) {
   return window['go']['main']['App']['SaveWebDAVConfig'](arg1);
 }
 
-export function SearchAll(arg1, arg2) {
-  return window['go']['main']['App']['SearchAll'](arg1, arg2);
+export function SearchAll(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SearchAll'](arg1, arg2, arg3);
 }
 
 export function SetActiveDrive(arg1) {

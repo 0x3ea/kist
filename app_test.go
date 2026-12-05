@@ -175,11 +175,14 @@ func TestListFolderComposite(t *testing.T) {
 	}
 }
 
-// TestSearchAllComposite 搜索合成:目录命中(名/tag)+ 文件命中(名/备注)。
+// TestSearchAllComposite 搜索合成:目录命中(名/tag)+ 文件命中(名/备注)+
+// 范围语义(当前目录子树;子树根本身不算目录命中,根 = 全库)。
 func TestSearchAllComposite(t *testing.T) {
 	a := newTestApp(t)
 	idA := seedFolder(t, a.db, "银河铁道")
+	idSub := seedFolder(t, a.db, "银河铁道", "夜行")
 	ch := seedFile(t, a.db, idA, "夜行列车.zip", true, 10)
+	seedFile(t, a.db, idSub, "站台.png", false, 5)
 	if err := a.db.SetNote(ch, "作者:宫泽贤治"); err != nil {
 		t.Fatal(err)
 	}
@@ -188,8 +191,8 @@ func TestSearchAllComposite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 按目录名命中
-	v, err := a.SearchAll("银河", 50)
+	// 范围=根(0 归一):全库。按目录名命中
+	v, err := a.SearchAll("银河", 50, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +200,7 @@ func TestSearchAllComposite(t *testing.T) {
 		t.Fatalf("目录命中不符:%+v", v.Folders)
 	}
 	// 按 tag 命中
-	v, err = a.SearchAll("科幻", 50)
+	v, err = a.SearchAll("科幻", 50, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +208,7 @@ func TestSearchAllComposite(t *testing.T) {
 		t.Fatalf("tag 命中不符:%+v", v.Folders)
 	}
 	// 按备注关键词命中文件
-	v, err = a.SearchAll("宫泽", 50)
+	v, err = a.SearchAll("宫泽", 50, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,12 +216,49 @@ func TestSearchAllComposite(t *testing.T) {
 		t.Fatalf("备注命中不符:%+v", v.Files)
 	}
 	// 无命中:空数组而非 null
-	v, err = a.SearchAll("不存在的词", 50)
+	v, err = a.SearchAll("不存在的词", 50, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if v.Folders == nil || v.Files == nil || len(v.Folders) != 0 || len(v.Files) != 0 {
 		t.Fatalf("无命中应返回空数组:%+v", v)
+	}
+
+	// 范围=银河铁道 子树:根下文件与后代目录命中(文件检索面=名/备注/tag,
+	// 不含路径——站台.png 不因住在"夜行"里而命中"夜行")
+	v, err = a.SearchAll("夜行", 50, idA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Files) != 1 || v.Files[0].Name != "夜行列车.zip" {
+		t.Fatalf("子树文件命中不符:%+v", v.Files)
+	}
+	if len(v.Folders) != 1 || v.Folders[0].Name != "夜行" {
+		t.Fatalf("子树目录命中不符:%+v", v.Folders)
+	}
+	// 子树深度:孙辈文件也命中(站台.png 在 银河铁道/夜行/ 下)
+	v, err = a.SearchAll("站台", 50, idA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Files) != 1 || v.Files[0].Name != "站台.png" {
+		t.Fatalf("子树深层命中不符:%+v", v.Files)
+	}
+	// 子树根本身不算目录命中(人已在里面)
+	v, err = a.SearchAll("银河铁道", 50, idA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Folders) != 0 {
+		t.Fatalf("范围根本身不应命中:%+v", v.Folders)
+	}
+	// 范围=夜行 子树:范围外的直接文件(父目录的 夜行列车.zip)不可见
+	v, err = a.SearchAll("夜行列车", 50, idSub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Files) != 0 {
+		t.Fatalf("子树外文件不应命中:%+v", v.Files)
 	}
 }
 
@@ -460,8 +500,8 @@ func TestFileMetaAndCoverBinding(t *testing.T) {
 		t.Fatalf("tags 应去重去空白:%v", m.Tags)
 	}
 
-	// 文件 tag 进搜索面(SearchAll 与 CLI search 同一入口)
-	v, err := a.SearchAll("某人", 10)
+	// 文件 tag 进搜索面(SearchAll 与 CLI search 同一入口;范围=根即全库)
+	v, err := a.SearchAll("某人", 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

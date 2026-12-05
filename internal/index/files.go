@@ -84,24 +84,57 @@ func (db *DB) GetFileByUUID(uuid string) (FileRow, error) {
 	return scanFile(db.QueryRow(`SELECT `+fileColumns+` FROM files WHERE uuid = ?`, uuid))
 }
 
-// Search 在文件名、备注与 tag 中做子串匹配:ASCII 不区分大小写(SQLite LIKE
-// 默认),中文直接子串;LIKE 通配符被转义为字面量。祖先目录已软删的文件不计入。
-// tag 命中走 EXISTS 子查询(ix_file_tags_tag),与 SearchFolders 的目录侧对称。
+// Search 在文件名、备注与 tag 中做子串匹配(全库):ASCII 不区分大小写
+// (SQLite LIKE 默认),中文直接子串;LIKE 通配符被转义为字面量。祖先目录
+// 已软删的文件不计入。tag 命中走 EXISTS 子查询(ix_file_tags_tag),与
+// SearchFolders 的目录侧对称。CLI search 走这里;GUI 限定范围走 SearchIn。
 func (db *DB) Search(q string, limit int) ([]FileHit, error) {
+	return db.searchFiles(q, limit, nil)
+}
+
+// SearchIn 限定 rootFolderID(0 视为根 = 全库)整棵活跃子树内检索,GUI 搜索框
+// 的"当前目录"语义。子树根目录下的直接文件照常命中;范围根不存在或已软删
+// 时报错(范围都没了)。
+func (db *DB) SearchIn(q string, limit int, rootFolderID int64) ([]FileHit, error) {
+	scope, err := db.liveSubtreeIDs(rootFolderID)
+	if err != nil {
+		return nil, err
+	}
+	return db.searchFiles(q, limit, scope)
+}
+
+// searchFiles 检索主体:scope 非 nil 时限定 folder_id 只在集合内(活跃子树
+// id 集,软删分支已在集合同步剪除);nil = 全库。
+func (db *DB) searchFiles(q string, limit int, scope map[int64]bool) ([]FileHit, error) {
 	if limit <= 0 {
 		limit = 50
 	}
+	if scope != nil && len(scope) == 0 {
+		return []FileHit{}, nil // 空范围无可命中;nil = 全库,不在此列
+	}
 	like := "%" + escapeLike(q) + "%"
+	var args []any
+	scopeSQL := ""
+	if scope != nil {
+		ids := make([]any, 0, len(scope))
+		for id := range scope {
+			ids = append(ids, id)
+		}
+		// 占位符在 SQL 里先于三个 LIKE 出现,参数须同序(ids → like×3 → limit)
+		scopeSQL = `  AND folder_id IN (` + placeholders(len(ids)) + `)`
+		args = append(args, ids...)
+	}
+	args = append(args, like, like, like, limit)
 	rows, err := db.Query(`
 		SELECT id, name, folder_id, size, modified_at, COALESCE(note, '')
 		FROM files
-		WHERE deleted_at IS NULL
+		WHERE deleted_at IS NULL`+scopeSQL+`
 		  AND (name LIKE ? ESCAPE '\'
 		       OR note LIKE ? ESCAPE '\'
 		       OR EXISTS (SELECT 1 FROM file_tags ft JOIN tags t ON t.id = ft.tag_id
 		                  WHERE ft.file_id = files.id AND t.name LIKE ? ESCAPE '\'))
 		ORDER BY name
-		LIMIT ?`, like, like, like, limit)
+		LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -177,24 +210,60 @@ type FolderHit struct {
 	Tags []string
 }
 
-// SearchFolders 在目录名、目录 note 与 tag 名中做子串匹配(与 Search 同风格:
-// ASCII 不区分大小写,LIKE 通配符转义为字面量)。祖先已软删的目录不计入。
+// SearchFolders 在目录名、目录 note 与 tag 名中做子串匹配(全库;与 Search
+// 同风格:ASCII 不区分大小写,LIKE 通配符转义为字面量)。祖先已软删的目录
+// 不计入。CLI search 走这里;GUI 限定范围走 SearchFoldersIn。
 func (db *DB) SearchFolders(q string, limit int) ([]FolderHit, error) {
+	return db.searchFolders(q, limit, nil)
+}
+
+// SearchFoldersIn 限定 rootFolderID(0 视为根 = 全库)整棵活跃子树内检索目录。
+// 子树根本身不算命中(人已经在里面,搜出自己没有信息量——与 FolderSubtree
+// "不含根本身"同语义),后代目录照常三路命中;范围根不存在/已软删时报错。
+func (db *DB) SearchFoldersIn(q string, limit int, rootFolderID int64) ([]FolderHit, error) {
+	scope, err := db.liveSubtreeIDs(rootFolderID)
+	if err != nil {
+		return nil, err
+	}
+	delete(scope, normFolderID(rootFolderID))
+	if len(scope) == 0 {
+		// 范围内没有后代目录(空库/叶子目录):空集不能进 SQL——
+		// "id IN ()" 是语法错误,直接短路返回空命中
+		return []FolderHit{}, nil
+	}
+	return db.searchFolders(q, limit, scope)
+}
+
+// searchFolders 目录检索主体:scope 非 nil 时限定 id 只在集合内(已剔除
+// 范围根本身);nil = 全库(仅排除根目录)。
+func (db *DB) searchFolders(q string, limit int, scope map[int64]bool) ([]FolderHit, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	like := "%" + escapeLike(q) + "%"
+	var args []any
+	idFilter := `id != ? -- 根目录名为空串,不参与检索`
+	args = append(args, rootFolderID)
+	if scope != nil {
+		ids := make([]any, 0, len(scope))
+		for id := range scope {
+			ids = append(ids, id)
+		}
+		idFilter = `id IN (` + placeholders(len(ids)) + `)`
+		args = ids
+	}
+	args = append(args, like, like, like, limit)
 	rows, err := db.Query(`
 		SELECT id, name, COALESCE(note, '')
 		FROM folders
 		WHERE deleted_at IS NULL
-		  AND id != ? -- 根目录名为空串,不参与检索
+		  AND `+idFilter+`
 		  AND (name LIKE ? ESCAPE '\'
 		       OR COALESCE(note, '') LIKE ? ESCAPE '\'
 		       OR EXISTS (SELECT 1 FROM folder_tags ft JOIN tags t ON t.id = ft.tag_id
 		                  WHERE ft.folder_id = folders.id AND t.name LIKE ? ESCAPE '\'))
 		ORDER BY name
-		LIMIT ?`, rootFolderID, like, like, like, limit)
+		LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -203,6 +272,45 @@ func (db *DB) SearchFolders(q string, limit int) ([]FolderHit, error) {
 		return nil, err
 	}
 	return hits, nil
+}
+
+// liveSubtreeIDs 计算 folderID(0 视为根)整棵活跃子树的目录 id 集(含根本身):
+// 软删目录整支剪除(子孙一并不出现),与 FolderSubtree 同语义,只是不做投影,
+// 供检索限定范围用。folderID 不存在或已软删时报 errFolderInvisible。
+func (db *DB) liveSubtreeIDs(folderID int64) (map[int64]bool, error) {
+	folderID = normFolderID(folderID)
+	infos, err := db.loadFolderInfos()
+	if err != nil {
+		return nil, err
+	}
+	root, ok := infos[folderID]
+	if !ok || root.deleted {
+		if folderID == rootFolderID {
+			return nil, errNoRoot
+		}
+		return nil, errFolderInvisible
+	}
+	// 活跃子目录按父分桶(软删不入桶),自根 BFS 收集;环防御兜底脏数据
+	children := map[int64][]int64{}
+	for id, fi := range infos {
+		if fi.deleted || !fi.parent.Valid {
+			continue
+		}
+		children[fi.parent.Int64] = append(children[fi.parent.Int64], id)
+	}
+	out := map[int64]bool{folderID: true}
+	queue := []int64{folderID}
+	for len(queue) > 0 {
+		cur := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		for _, c := range children[cur] {
+			if !out[c] {
+				out[c] = true
+				queue = append(queue, c)
+			}
+		}
+	}
+	return out, nil
 }
 
 // ListFoldersWithMeta 列出带任一元数据(note/tag/封面)的活跃目录,meta list 用。

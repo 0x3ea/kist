@@ -74,7 +74,7 @@ export function SaveSettings(arg1:config.Settings):Promise<void>;
 
 export function SaveWebDAVConfig(arg1:main.WebDAVConfig):Promise<void>;
 
-export function SearchAll(arg1:string,arg2:number):Promise<main.SearchView>;
+export function SearchAll(arg1:string,arg2:number,arg3:number):Promise<main.SearchView>;
 
 export function SetActiveDrive(arg1:string):Promise<void>;
 

@@ -76,7 +76,10 @@ type SearchView struct {
 }
 
 // SearchAll 同时搜目录(名/note/tag)与文件(名/备注);limit<=0 或过大时取 100。
-func (a *App) SearchAll(query string, limit int) (v SearchView, err error) {
+// folderID 是搜索范围:GUI 搜索框的"当前目录"语义——限定该目录整棵活跃子树,
+// <=0 归一为根(= 全库);子树根本身不算目录命中,根下文件与后代照常命中。
+// 范围目录不存在/已软删时报错走 toast(CLI search 不经此口,保持全库)。
+func (a *App) SearchAll(query string, limit int, folderID int64) (v SearchView, err error) {
 	defer a.panicGuard(&err)
 	db, err := a.requireDB()
 	if err != nil {
@@ -85,11 +88,14 @@ func (a *App) SearchAll(query string, limit int) (v SearchView, err error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	folders, err := db.SearchFolders(query, limit)
+	if folderID <= 0 {
+		folderID = 1 // 根固定 id=1
+	}
+	folders, err := db.SearchFoldersIn(query, limit, folderID)
 	if err != nil {
 		return v, a.wrap(errs.From(err))
 	}
-	files, err := db.Search(query, limit)
+	files, err := db.SearchIn(query, limit, folderID)
 	if err != nil {
 		return v, a.wrap(errs.From(err))
 	}
