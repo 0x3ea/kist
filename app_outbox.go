@@ -9,11 +9,11 @@ package main
 // GUI 覆盖手动搬运闭环即可。
 
 import (
-	"net/url"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path"
-
-	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"runtime"
 
 	"kist/internal/config"
 	"kist/internal/errs"
@@ -139,18 +139,38 @@ func (a *App) OutboxVerify() (rs []transfer.VerifyResult, err error) {
 
 // OpenOutboxDir 在系统文件管理器里打开出站箱目录(拖拽搬运的起点),返回
 // 路径供提示——环境打不开文件管理器时用户仍可按路径手动导航。
+// 不走 wails BrowserOpenURL:它的 URL 校验只放行 http(s),file:// 被直接
+// 拒绝(实测日志 "Invalid URL scheme not allowed")——直接 exec 平台句柄,
+// 路径原样走 argv,不经 URL 编码,空格与中文都安全。
 func (a *App) OpenOutboxDir() (dir string, err error) {
 	defer a.panicGuard(&err)
 	dir = config.OutboxDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return dir, a.wrap(errs.From(err))
 	}
-	if a.ctx != nil {
-		// file:// URL 走系统默认句柄(Linux xdg-open / Windows Explorer);
-		// url.URL 负责百分号编码,路径里的空格与中文都安全
-		wruntime.BrowserOpenURL(a.ctx, (&url.URL{Scheme: "file", Path: dir}).String())
+	if a.ctx == nil {
+		return dir, nil // 测试环境(ctx 未注入)只保证目录就绪,不真开窗口
+	}
+	if oerr := openInFileManager(dir); oerr != nil {
+		slog.Warn("唤起文件管理器失败,请按提示路径手动导航", "dir", dir, "err", oerr)
 	}
 	return dir, nil
+}
+
+// openInFileManager 平台句柄打开目录:Linux xdg-open / Windows explorer /
+// macOS open。Start 不等待——文件管理器的生命周期与 kist 无关;唤起失败
+// 不是错误(路径已在 toast 里),记日志即可。
+func openInFileManager(dir string) error {
+	var name string
+	switch runtime.GOOS {
+	case "windows":
+		name = "explorer.exe"
+	case "darwin":
+		name = "open"
+	default:
+		name = "xdg-open"
+	}
+	return exec.Command(name, dir).Start()
 }
 
 // activeRootPath 活动盘的远端根目录(出站箱 DestPath 提示用);未配置回落
